@@ -32,7 +32,7 @@ import {
   TestUserDirectory,
 } from "../../contexts/split/fakes";
 import { stubFriendInviteRepository, stubFriendshipRepository } from "./social-stubs";
-import { stubSplitActivityRepository, stubSplitBalanceRepository } from "./split-stubs";
+import { stubSplitActivityRepository, stubSplitBalanceRepository, stubSplitOverviewRepository } from "./split-stubs";
 import { stubModelClient } from "./assistant-stubs";
 
 function notImplemented(): never {
@@ -292,6 +292,7 @@ function buildApp(overrides: { financeTransactionRepository?: InMemoryFinanceTra
     expenseGroupRepository,
     splitExpenseRepository,
     splitBalanceRepository: stubSplitBalanceRepository,
+    splitOverviewRepository: stubSplitOverviewRepository,
     splitFriendChecker,
     splitSettlementRepository,
     splitActivityRepository: stubSplitActivityRepository,

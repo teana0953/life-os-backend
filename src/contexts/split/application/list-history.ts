@@ -1,6 +1,6 @@
 import { isValidDay } from "../domain/day";
 import { InvalidSplitInput, SplitHistoryChanged } from "../domain/errors";
-import type { HistoryCursor, HistoryEntry, HistoryWindow } from "../domain/split-history";
+import { HISTORY_PAGE_SIZE, historyPage, type HistoryCursor, type HistoryEntry, type HistoryWindow } from "../domain/split-history";
 import { listExpenses, type ListExpensesDeps } from "./list-expenses";
 import type { ListSettlementsDeps } from "./list-settlements";
 import { verifyParticipation } from "./participation";
@@ -25,14 +25,6 @@ function decodeCursor(value: string): HistoryCursor & { revision: number } {
   return { day, createdAt, type, id, revision: Number(revision) };
 }
 
-function newestFirst(a: HistoryEntry, b: HistoryEntry): number {
-  if (a.data.day !== b.data.day) return a.data.day > b.data.day ? -1 : 1;
-  const elapsed = b.data.createdAt.getTime() - a.data.createdAt.getTime();
-  if (elapsed) return elapsed;
-  if (a.type !== b.type) return a.type === "settlement" ? -1 : 1;
-  return a.data.id === b.data.id ? 0 : a.data.id > b.data.id ? -1 : 1;
-}
-
 async function visibleRows(deps: HistoryDeps, caller: string, groupId: string | undefined, page: HistoryWindow): Promise<HistoryEntry[]> {
   if (groupId !== undefined) {
     const expenses = await listExpenses(deps, caller, { groupId, page });
@@ -51,7 +43,7 @@ async function visibleRows(deps: HistoryDeps, caller: string, groupId: string | 
 }
 
 export async function listHistory(deps: HistoryDeps, userId: string, input: HistoryInput) {
-  const requested = input.limit ?? 20;
+  const requested = input.limit ?? HISTORY_PAGE_SIZE;
   if (!Number.isInteger(requested) || requested < 1) throw new InvalidSplitInput("limit must be a positive integer");
   const limit = Math.min(requested, 100);
   // Neither source can contribute more than limit + 1 rows to the merged page and its lookahead.
@@ -69,8 +61,5 @@ export async function listHistory(deps: HistoryDeps, userId: string, input: Hist
     rows = await readRows();
     if (await readRevision() !== revision) throw new SplitHistoryChanged("history changed");
   }
-  const entries = rows.sort(newestFirst).slice(0, limit);
-  const last = entries[entries.length - 1];
-  const nextCursor = rows.length > limit ? [last.data.day, last.data.createdAt.toISOString(), last.type, last.data.id, revision].join("|") : null;
-  return { entries, nextCursor };
+  return historyPage(rows, revision, limit);
 }

@@ -10,6 +10,15 @@ const single = (query: unknown) => JSON.stringify({ query, params: [] });
 const batch = (...queries: string[]) => JSON.stringify({ queries: queries.map((query) => ({ query, params: [] })) });
 
 describe("isRetryableReadOnlyBody — accepts reads", () => {
+  it("only permits the exact snapshot declaration before a nonempty batch of reads", () => {
+    const snapshot = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY";
+    expect(isRetryableReadOnlyBody(batch(snapshot, "select 1"))).toBe(true);
+    expect(isRetryableReadOnlyBody(batch(snapshot))).toBe(false);
+    expect(isRetryableReadOnlyBody(batch("select 1", snapshot))).toBe(false);
+    expect(isRetryableReadOnlyBody(batch(snapshot, "select 1", "delete from users"))).toBe(false);
+    expect(isRetryableReadOnlyBody(batch(snapshot + "; delete from users", "select 1"))).toBe(false);
+  });
+
   it("accepts a plain select", () => {
     expect(isRetryableReadOnlyBody(single("select 1"))).toBe(true);
   });

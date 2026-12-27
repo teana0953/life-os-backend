@@ -11,13 +11,17 @@ import type { SplitListFilter } from "../domain/split-history";
 type SettlementRow = typeof splitSettlement.$inferSelect;
 
 function toSettlement(row: SettlementRow, names: Map<string, string>): Settlement {
+  return settlementWithNames(row, names.get(row.fromUserId) ?? row.fromUserId, names.get(row.toUserId) ?? row.toUserId);
+}
+
+export function settlementWithNames(row: SettlementRow, fromDisplayName: string, toDisplayName: string): Settlement {
   return {
     id: row.id,
     groupId: row.groupId,
     fromUserId: row.fromUserId,
-    fromDisplayName: names.get(row.fromUserId) ?? row.fromUserId,
+    fromDisplayName,
     toUserId: row.toUserId,
-    toDisplayName: names.get(row.toUserId) ?? row.toUserId,
+    toDisplayName,
     amount: row.amount,
     currency: row.currency,
     day: row.day,
@@ -41,6 +45,10 @@ function memberOfSettlementGroup(db: Db, userId: string) {
       .from(expenseGroupMember)
       .where(and(eq(expenseGroupMember.groupId, splitSettlement.groupId), eq(expenseGroupMember.userId, userId))),
   );
+}
+
+export function visibleSettlements(db: Db, userId: string) {
+  return or(participatesIn(userId), memberOfSettlementGroup(db, userId));
 }
 
 export class DrizzleSettlementRepository implements SettlementRepository {
@@ -189,7 +197,7 @@ export class DrizzleSettlementRepository implements SettlementRepository {
         ? eq(splitSettlement.groupId, filter.groupId)
         : filter.withUserId !== undefined
           ? and(isNull(splitSettlement.groupId), participatesIn(userId), participatesIn(filter.withUserId))
-          : or(participatesIn(userId), memberOfSettlementGroup(db, userId));
+          : visibleSettlements(db, userId);
 
     const query = db.select().from(splitSettlement);
     const window = historyWindow(splitSettlement, "settlement", filter.page?.before);

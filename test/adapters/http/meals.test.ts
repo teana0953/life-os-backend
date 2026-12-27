@@ -38,6 +38,7 @@ import {
   stubSplitBalanceRepository,
   stubSplitExpenseRepository,
   stubSplitFriendChecker,
+  stubSplitOverviewRepository,
   stubSplitSpendingRepository,
 } from "./split-stubs";
 import { stubModelClient } from "./assistant-stubs";
@@ -659,6 +660,7 @@ function buildApp() {
     splitExpenseRepository: stubSplitExpenseRepository,
     splitBalanceRepository: stubSplitBalanceRepository,
     splitFriendChecker: stubSplitFriendChecker,
+    splitOverviewRepository: stubSplitOverviewRepository,
     splitSettlementRepository: stubSettlementRepository,
     splitActivityRepository: stubSplitActivityRepository,
     splitSpendingRepository: stubSplitSpendingRepository,

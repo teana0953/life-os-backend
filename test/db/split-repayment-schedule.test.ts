@@ -1,3 +1,4 @@
+import { DrizzleSplitOverviewRepository } from "../../src/contexts/split/adapters/drizzle-split-overview-repository";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { DrizzleBalanceRepository } from "../../src/contexts/split/adapters/drizzle-balance-repository";
@@ -186,6 +187,14 @@ describe("the balance ignores the schedule (3.2, 3.3)", () => {
 });
 
 describe("schedule progress rides alongside the balance (4.3)", () => {
+  it("overview includes each scheduled share once and uses the caller's day for progress", async () => {
+    await expenses.create(createInput({}), installmentMirrors(B, CAT_B, E1, { periods: 12, amount: 500, startYear: 2030 }));
+    const overview = new DrizzleSplitOverviewRepository(() => harness.db);
+    const snapshot = await overview.getOverview(A, "2030-02-28");
+    expect(snapshot.balances).toEqual(await balances.balancesForUser(A, "2030-02-28"));
+    expect(snapshot.history.entries).toEqual([{ type: "expense", data: (await expenses.listForUser(A, {}))[0] }]);
+  });
+
   it("only scheduled rows carry progress; unscheduled rows carry no field at all — not zeros", async () => {
     await expect(
       expenses.create(createInput({}), installmentMirrors(B, CAT_B, E1, { periods: 12, amount: 500, startYear: 2030 })),
