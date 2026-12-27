@@ -162,6 +162,7 @@ import {
   createGetGroupBalancesHandler,
   createGetGroupHandler,
   createListActivityHandler,
+  createListHistoryHandler,
   createListExpensesHandler,
   createListMyGroupsHandler,
   createListSettlementsHandler,
@@ -647,6 +648,7 @@ export function createApp(options: CreateAppOptions) {
   app.delete("/api/split/expenses/:id", authMiddleware, createDeleteExpenseHandler(splitOptions));
 
   app.get("/api/split/balances", authMiddleware, createGetBalancesHandler(splitOptions));
+  app.get("/api/split/history", authMiddleware, createListHistoryHandler(splitOptions));
   // "/api/split/activity" shares no parameterized prefix with the routes
   // above, so ordering does not matter here.
   app.get("/api/split/activity", authMiddleware, createListActivityHandler(splitOptions));

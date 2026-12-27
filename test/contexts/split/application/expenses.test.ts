@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { addGroupMember } from "../../../../src/contexts/split/application/add-group-member";
 import { archiveGroup } from "../../../../src/contexts/split/application/archive-group";
 import { createExpense, type CreateExpenseDeps } from "../../../../src/contexts/split/application/create-expense";
@@ -11,7 +11,8 @@ import { updateExpense } from "../../../../src/contexts/split/application/update
 import { ExpenseNotFound, InvalidSplitInput } from "../../../../src/contexts/split/domain/errors";
 import type { ShareMirrorRow } from "../../../../src/contexts/split/domain/shares-mirror";
 import type { CreateSplitExpenseInput, SplitExpense, UpdateSplitExpenseFields } from "../../../../src/contexts/split/domain/split-expense";
-import type { ListExpensesFilter, SplitExpenseRepository } from "../../../../src/contexts/split/domain/split-expense-repository";
+import type { SplitExpenseRepository } from "../../../../src/contexts/split/domain/split-expense-repository";
+import type { SplitListFilter } from "../../../../src/contexts/split/domain/split-history";
 import { InMemoryExpenseGroupRepository, InMemoryFriendChecker, InMemorySplitExpenseRepository, noopSharesMirror } from "../fakes";
 
 const NOW = new Date("2026-08-01T00:00:00.000Z");
@@ -136,6 +137,7 @@ describe("listExpenses", () => {
       updatedAt: NOW,
     };
     const poisonedRepo: SplitExpenseRepository = {
+      async countVisibleExpenseEdits() { return 0; },
       async create(_input: CreateSplitExpenseInput) {
         throw new Error("unused");
       },
@@ -148,7 +150,7 @@ describe("listExpenses", () => {
       async delete() {
         return false;
       },
-      async listForUser(_userId: string, _filter: ListExpensesFilter) {
+      async listForUser(_userId: string, _filter: SplitListFilter) {
         return [poisoned];
       },
     };
@@ -165,14 +167,16 @@ describe("listExpenses", () => {
     // C is a member but holds no share and did not pay.
     const grouped = await createExpense(deps, groupless({ groupId: group.id, split: { mode: "equal", participantUserIds: [A, B] } }));
 
+    const batch = vi.spyOn(groups, "memberGroupIdsAmong");
     const listed = await listExpenses({ expenses, groups }, C, {});
 
     // The unfiltered listing must agree with `?group_id=` about what C can see.
     expect(listed.map((e) => e.id)).toEqual([grouped.id]);
     expect((await listExpenses({ expenses, groups }, C, { groupId: group.id })).map((e) => e.id)).toEqual([grouped.id]);
+    expect(batch).toHaveBeenCalledExactlyOnceWith(C, [group.id]);
   });
 
-  it("resolves group membership once per group, not once per listed row", async () => {
+  it("reuses the group filter membership check for every listed row", async () => {
     const group = await createGroup(groups, "Trip", A);
     await addGroupMember({ groups, friends }, A, group.id, B, NOW);
     await addGroupMember({ groups, friends }, A, group.id, C, NOW);

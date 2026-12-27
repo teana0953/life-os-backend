@@ -19,11 +19,13 @@ export const stubExpenseGroupRepository: ExpenseGroupRepository = {
   addMember: notImplemented,
   listMembers: notImplemented,
   listMembersForGroups: notImplemented,
+  memberGroupIdsAmong: notImplemented,
   membersAmong: notImplemented,
   shareAnyGroup: notImplemented,
 };
 
 export const stubSplitExpenseRepository: SplitExpenseRepository = {
+  countVisibleExpenseEdits: notImplemented,
   create: notImplemented,
   findById: notImplemented,
   update: notImplemented,

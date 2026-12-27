@@ -1,3 +1,5 @@
+import { visibleTo } from "./drizzle-split-activity-repository";
+import { historyWindow } from "./history-window";
 import { and, eq, exists, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import type { Db } from "../../../shared/db/client";
 // `financeTransaction` is another context's table, and importing it here is
@@ -13,9 +15,10 @@ import { grouplessAudience } from "./split-activity-audience";
 import type { ShareMirrorRow } from "../domain/shares-mirror";
 import type { CreateSplitExpenseInput, ShareSchedule, SplitExpense, SplitMode, SplitShare, SplitShareInput, UpdateSplitExpenseFields } from "../domain/split-expense";
 import { splitDisplayName } from "../domain/display-name";
-import type { ListExpensesFilter, SplitExpenseRepository, SplitExpenseWriteResult } from "../domain/split-expense-repository";
+import type { SplitExpenseRepository, SplitExpenseWriteResult } from "../domain/split-expense-repository";
 import type { SplitSpendingAmount } from "../domain/split-spending";
 import type { SplitSpendingRepository } from "../domain/split-spending-repository";
+import type { SplitListFilter } from "../domain/split-history";
 
 type SplitExpenseRow = typeof splitExpense.$inferSelect;
 type SplitShareRow = typeof splitShare.$inferSelect;
@@ -683,7 +686,21 @@ export class DrizzleSplitExpenseRepository implements SplitExpenseRepository, Sp
     );
   }
 
-  async listForUser(userId: string, filter: ListExpensesFilter): Promise<SplitExpense[]> {
+  async countVisibleExpenseEdits(userId: string, groupId?: string): Promise<number> {
+    const db = this.getDb();
+    // Edits append an event in the write batch. Its changedFields is computed
+    // before that batch, so concurrent writes can move a day without naming it.
+    const [row] = await db.select({ edits: sql<number>`count(*)`.mapWith(Number) })
+      .from(splitActivity)
+      .where(and(
+        visibleTo(db, userId),
+        groupId === undefined ? undefined : eq(splitActivity.groupId, groupId),
+        eq(splitActivity.type, "expense_updated"),
+      ));
+    return row.edits;
+  }
+
+  async listForUser(userId: string, filter: SplitListFilter): Promise<SplitExpense[]> {
     const db = this.getDb();
 
     const where =
@@ -693,7 +710,11 @@ export class DrizzleSplitExpenseRepository implements SplitExpenseRepository, Sp
           ? and(isNull(splitExpense.groupId), participatesIn(db, userId), participatesIn(db, filter.withUserId))
           : or(participatesIn(db, userId), memberOfExpenseGroup(db, userId));
 
-    const rows = await db.select().from(splitExpense).where(where);
+    const query = db.select().from(splitExpense);
+    const window = historyWindow(splitExpense, "expense", filter.page?.before);
+    const rows = filter.page
+      ? await query.where(and(where, window.condition)).orderBy(...window.order).limit(filter.page.limit)
+      : await query.where(where);
     if (rows.length === 0) return [];
 
     const shares = await db.select().from(splitShare).where(

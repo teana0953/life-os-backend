@@ -192,6 +192,15 @@ export class DrizzleExpenseGroupRepository implements ExpenseGroupRepository {
     return rows.length > 0;
   }
 
+  async memberGroupIdsAmong(userId: string, groupIds: string[]): Promise<Set<string>> {
+    if (groupIds.length === 0) return new Set();
+    const rows = await this.getDb()
+      .select({ groupId: expenseGroupMember.groupId })
+      .from(expenseGroupMember)
+      .where(and(eq(expenseGroupMember.userId, userId), inArray(expenseGroupMember.groupId, groupIds)));
+    return new Set(rows.map(row => row.groupId));
+  }
+
   async membersAmong(groupId: string, userIds: string[]): Promise<Set<string>> {
     if (userIds.length === 0) return new Set();
     const rows = await this.getDb()

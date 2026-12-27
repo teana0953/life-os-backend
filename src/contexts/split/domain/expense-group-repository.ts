@@ -26,6 +26,7 @@ export interface ExpenseGroupRepository {
    * group.
    */
   listMembersForGroups(groupIds: string[]): Promise<GroupMember[]>;
+  memberGroupIdsAmong(userId: string, groupIds: string[]): Promise<Set<string>>;
   /** Of `userIds`, the subset that are members of `groupId` — one query for a whole batch, not one per user. */
   membersAmong(groupId: string, userIds: string[]): Promise<Set<string>>;
 

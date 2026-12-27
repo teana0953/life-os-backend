@@ -1,14 +1,10 @@
+import { GroupNotFound, InvalidSplitInput } from "../domain/errors";
 import type { ExpenseGroupRepository } from "../domain/expense-group-repository";
+import type { Settlement } from "../domain/settlement";
 import type { SplitExpense } from "../domain/split-expense";
+import type { SplitListFilter } from "../domain/split-history";
+import { participatesInSettlement } from "./settlement-participation";
 
-/**
- * Whether `userId` may see `expense`: its payer, a share holder, or — for a
- * grouped expense — a member of that group. Shared by `getExpense` and
- * `listExpenses`, the latter using it as a second, in-memory assertion on
- * top of the repository's own filtering (design.md's accepted gap: the SQL
- * path has no test coverage in this repo, so it must not be the only thing
- * standing between a mistake and another user's expenses leaking).
- */
 export async function isParticipant(groups: ExpenseGroupRepository, expense: SplitExpense, userId: string): Promise<boolean> {
   const id = userId.toLowerCase();
   if (participatesInExpense(expense, id, EMPTY_GROUP_IDS)) return true;
@@ -21,15 +17,52 @@ export async function isParticipant(groups: ExpenseGroupRepository, expense: Spl
 
 const EMPTY_GROUP_IDS: ReadonlySet<string> = new Set();
 
-/**
- * The same rule with no I/O: `callerGroupIds` is the set of (lowercase) group
- * ids the caller is already known to be a member of. `listExpenses` resolves
- * that set once per distinct group instead of asking per row — the per-row
- * form was one `membersAmong` round trip per listed expense.
- */
 export function participatesInExpense(expense: SplitExpense, userId: string, callerGroupIds: ReadonlySet<string>): boolean {
   const id = userId.toLowerCase();
   if (expense.payerUserId === id) return true;
   if (expense.shares.some((share) => share.userId === id)) return true;
   return expense.groupId !== null && callerGroupIds.has(expense.groupId.toLowerCase());
+}
+
+export async function checkListFilter(
+  groups: ExpenseGroupRepository,
+  caller: string,
+  { groupId, withUserId }: SplitListFilter,
+): Promise<ReadonlySet<string>> {
+  if (groupId === undefined) return EMPTY_GROUP_IDS;
+  if (withUserId !== undefined) throw new InvalidSplitInput("group_id and with cannot both be given");
+  const members = await groups.membersAmong(groupId, [caller]);
+  if (!members.has(caller)) throw new GroupNotFound();
+  return new Set([groupId.toLowerCase()]);
+}
+
+// Recheck the repository's visibility filter before returning any row, sharing one lookup across both lists.
+export async function verifyParticipation(
+  groups: ExpenseGroupRepository,
+  caller: string,
+  { expenses = [], settlements = [] }: { expenses?: SplitExpense[]; settlements?: Settlement[] },
+  checked: ReadonlySet<string> = EMPTY_GROUP_IDS,
+) {
+  const unresolved = new Set<string>();
+  for (const row of expenses) {
+    if (row.groupId && !participatesInExpense(row, caller, checked)) unresolved.add(row.groupId.toLowerCase());
+  }
+  for (const row of settlements) {
+    if (row.groupId && !participatesInSettlement(row, caller, checked)) unresolved.add(row.groupId.toLowerCase());
+  }
+  const memberships = unresolved.size
+    ? new Set([...checked, ...await groups.memberGroupIdsAmong(caller, [...unresolved])])
+    : checked;
+  return {
+    expenses: expenses.filter(row => {
+      if (participatesInExpense(row, caller, memberships)) return true;
+      console.error("listExpenses: dropped a row the caller does not participate in", { expenseId: row.id, callerUserId: caller });
+      return false;
+    }),
+    settlements: settlements.filter(row => {
+      if (participatesInSettlement(row, caller, memberships)) return true;
+      console.error("listSettlements: dropped a row the caller does not participate in", { settlementId: row.id, callerUserId: caller });
+      return false;
+    }),
+  };
 }
