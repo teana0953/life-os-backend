@@ -28,6 +28,7 @@ import {
   stubSplitActivityRepository,
   stubSplitExpenseRepository,
   stubSplitFriendChecker,
+  stubSplitOverviewRepository,
   stubSplitSpendingRepository,
 } from "./split-stubs";
 
@@ -417,6 +418,7 @@ export function buildBatchApp(overrides: RepositoryOverrides = {}) {
     splitExpenseRepository: stubSplitExpenseRepository,
     splitBalanceRepository,
     splitFriendChecker: stubSplitFriendChecker,
+    splitOverviewRepository: stubSplitOverviewRepository,
     splitSettlementRepository: stubSettlementRepository,
     splitActivityRepository: stubSplitActivityRepository,
     splitSpendingRepository: stubSplitSpendingRepository,

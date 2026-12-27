@@ -1,7 +1,9 @@
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
 import type { CryptoKey, JSONWebKeySet, JWTVerifyGetKey } from "jose";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../../src/adapters/http/app";
+import { GroupNotFound } from "../../../src/contexts/split/domain/errors";
+import type { SplitOverviewRepository } from "../../../src/contexts/split/domain/split-overview";
 import type { SplitActivity } from "../../../src/contexts/split/domain/split-activity";
 import type { User } from "../../../src/contexts/user/domain/user";
 import type { GetOrCreateUserInput, UserRepository } from "../../../src/contexts/user/domain/user-repository";
@@ -107,6 +109,7 @@ let groups: InMemoryExpenseGroupRepository;
 let expenses: InMemorySplitExpenseRepository;
 let friends: InMemoryFriendChecker;
 let balances: InMemoryBalanceRepository;
+const getOverview = vi.fn<SplitOverviewRepository["getOverview"]>();
 let settlements: InMemorySettlementRepository;
 let activity: InMemorySplitActivityRepository;
 let financeCategories: InMemoryFinanceCategoryRepository;
@@ -121,6 +124,7 @@ async function idOf(identity: Identity): Promise<string> {
 }
 
 beforeEach(() => {
+  getOverview.mockReset();
   const directory = new TestUserDirectory();
   userRepository = new InMemoryUserRepository(directory);
   groups = new InMemoryExpenseGroupRepository(directory);
@@ -262,6 +266,7 @@ beforeEach(() => {
     expenseGroupRepository: groups,
     splitExpenseRepository: expenses,
     splitBalanceRepository: balances,
+    splitOverviewRepository: { getOverview },
     splitFriendChecker: friends,
     splitSettlementRepository: settlements,
     splitActivityRepository: activity,
@@ -322,6 +327,7 @@ describe("split routes: authentication", () => {
       ["DELETE", `/api/split/groups/${zeroId}`],
       ["GET", `/api/split/groups/${zeroId}/balances`],
       ["GET", "/api/split/expenses"],
+      ["GET", "/api/split/overview"],
       ["GET", "/api/split/history"],
       ["POST", "/api/split/expenses"],
       ["GET", `/api/split/expenses/${zeroId}`],
@@ -1050,6 +1056,72 @@ describe("settlements", () => {
     const groupBalances = await (await app.request(`/api/split/groups/${group.id}/balances`, { headers: await authHeader(ALICE) })).json<BalancesBody>();
     expect(groupBalances.balances.find((b) => b.user_id === aliceId)?.balances).toEqual([{ currency: "TWD", amount: 150 }]);
     expect(groupBalances.balances.find((b) => b.user_id === bobId)?.balances).toEqual([{ currency: "TWD", amount: -150 }]);
+  });
+});
+
+describe("GET /api/split/overview", () => {
+  it("returns the caller's balances and the same history envelope as a continuation", async () => {
+    const alice = await idOf(ALICE);
+    const bob = await idOf(BOB);
+    const at = new Date("2026-07-01T16:30:00.123Z");
+    const id = crypto.randomUUID();
+    getOverview.mockResolvedValue({
+      balances: [{ userId: bob, displayName: "Bob", balances: [{ currency: "TWD", amount: 420 }] }],
+      groupBalances: [],
+      history: {
+        entries: [{ type: "settlement", data: {
+          id, groupId: null, fromUserId: bob, fromDisplayName: "Bob", toUserId: alice, toDisplayName: "Alice",
+          amount: 50, currency: "TWD", day: "2026-07-01", note: null, createdByUserId: bob, createdAt: at, updatedAt: at,
+        } }],
+        nextCursor: "older",
+      },
+    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(at);
+      const res = await app.request("/api/split/overview", { headers: await authHeader(ALICE) });
+      expect(res.status).toBe(200);
+      expect(getOverview).toHaveBeenCalledExactlyOnceWith(alice, "2026-07-02", undefined);
+      expect(await res.json()).toEqual({
+        balances: [{ user_id: bob, display_name: "Bob", balances: [{ currency: "TWD", amount: 420 }] }],
+        group_balances: [],
+        history: {
+          entries: [{ type: "settlement", data: expect.objectContaining({ id, created_at: at.toISOString(), from_user_id: bob }) }],
+          next_cursor: "older",
+        },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps group and personal balances separate", async () => {
+    const alice = await idOf(ALICE);
+    const id = crypto.randomUUID();
+    getOverview.mockResolvedValue({
+      balances: [],
+      groupBalances: [{ userId: alice, displayName: "Alice", balances: [{ currency: "JPY", amount: -10 }] }],
+      history: { entries: [], nextCursor: null },
+    });
+    const res = await app.request("/api/split/overview?group_id=" + id, { headers: await authHeader(ALICE) });
+    expect(res.status).toBe(200);
+    expect(getOverview).toHaveBeenCalledExactlyOnceWith(alice, expect.any(String), id);
+    expect(await res.json()).toEqual({
+      balances: [],
+      group_balances: [{ user_id: alice, display_name: "Alice", balances: [{ currency: "JPY", amount: -10 }] }],
+      history: { entries: [], next_cursor: null },
+    });
+  });
+
+  it("returns the same 404 for malformed and inaccessible groups", async () => {
+    const headers = await authHeader(ALICE);
+    getOverview.mockRejectedValue(new GroupNotFound());
+    for (const id of ["garbage", crypto.randomUUID()]) {
+      const res = await app.request("/api/split/overview?group_id=" + id, { headers });
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual({ error: "not_found" });
+    }
+    expect(getOverview).toHaveBeenCalledTimes(1);
   });
 });
 

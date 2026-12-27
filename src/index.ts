@@ -36,6 +36,7 @@ import { DrizzleFriendChecker } from "./contexts/split/adapters/drizzle-friend-c
 import { DrizzleSettlementRepository } from "./contexts/split/adapters/drizzle-settlement-repository";
 import { DrizzleSplitActivityRepository } from "./contexts/split/adapters/drizzle-split-activity-repository";
 import { DrizzleSplitExpenseRepository } from "./contexts/split/adapters/drizzle-split-expense-repository";
+import { DrizzleSplitOverviewRepository } from "./contexts/split/adapters/drizzle-split-overview-repository";
 import { DrizzleUserRepository } from "./contexts/user/adapters/drizzle-user-repository";
 import { createGoogleSecuretokenJwks } from "./shared/auth/firebase-verifier";
 import { createDbClient, type Db } from "./shared/db/client";
@@ -144,6 +145,7 @@ export function buildDeps(env: Env) {
     expenseGroupRepository: new DrizzleExpenseGroupRepository(getDb),
     splitExpenseRepository: new DrizzleSplitExpenseRepository(getDb),
     splitBalanceRepository: new DrizzleBalanceRepository(getDb),
+    splitOverviewRepository: new DrizzleSplitOverviewRepository(getDb),
     splitFriendChecker: new DrizzleFriendChecker(getDb),
     splitSettlementRepository: new DrizzleSettlementRepository(getDb),
     splitActivityRepository: new DrizzleSplitActivityRepository(getDb),
@@ -220,6 +222,7 @@ export function getCached(env: Env) {
     expenseGroupRepository: deps.expenseGroupRepository,
     splitExpenseRepository: deps.splitExpenseRepository,
     splitBalanceRepository: deps.splitBalanceRepository,
+    splitOverviewRepository: deps.splitOverviewRepository,
     splitFriendChecker: deps.splitFriendChecker,
     splitSettlementRepository: deps.splitSettlementRepository,
     splitActivityRepository: deps.splitActivityRepository,

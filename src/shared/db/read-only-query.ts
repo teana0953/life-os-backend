@@ -6,7 +6,7 @@
  * means "no valid response", NOT "the statement did not run" — so a retry is
  * only safe when re-running the statement cannot change anything.
  *
- * This is an allowlist, never a blacklist: the body must parse, every statement
+ * This is an allowlist, never a blacklist: the body must parse, every query after the optional read-only snapshot declaration
  * must start with `select` or `with`, and none may contain a construct that
  * writes, locks, or advances a sequence. Anything unrecognised is refused.
  *
@@ -145,7 +145,11 @@ function parseBody(body: unknown): ParsedBody | null {
 export function isRetryableReadOnlyBody(body: unknown): boolean {
   const parsed = parseBody(body);
   if (parsed === null || parsed.statements.length === 0) return false;
-  return parsed.statements.every(isReadOnlyStatement);
+  const { statements, isBatch } = parsed;
+  if (isBatch && statements[0] === "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY") {
+    return statements.length > 1 && statements.slice(1).every(isReadOnlyStatement);
+  }
+  return statements.every(isReadOnlyStatement);
 }
 
 /**

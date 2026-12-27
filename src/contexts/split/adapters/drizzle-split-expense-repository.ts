@@ -28,7 +28,7 @@ type SplitShareRow = typeof splitShare.$inferSelect;
  * holder can see co-participants who are neither their friend nor in any
  * group they belong to, so nothing else on the client can resolve them.
  */
-function toShare(row: SplitShareRow, name: string, schedule: ShareSchedule | undefined): SplitShare {
+export function toShare(row: SplitShareRow, name: string, schedule: ShareSchedule | undefined): SplitShare {
   // Spread rather than `schedule: undefined`, so an unscheduled share has no
   // such key at all — the same absent-not-zeroed rule the balance's progress
   // field follows, and what lets a client tell "no schedule" from "a schedule
@@ -47,11 +47,18 @@ function toExpense(
   names: Map<string, string>,
   schedules: Map<string, ShareSchedule>,
 ): SplitExpense {
+  const shares = shareRows.map((share) =>
+    toShare(share, names.get(share.userId) ?? share.userId, schedules.get(scheduleKey(share.expenseId, share.userId))),
+  );
+  return expenseWithShares(row, names.get(row.payerUserId) ?? row.payerUserId, shares);
+}
+
+export function expenseWithShares(row: SplitExpenseRow, payerDisplayName: string, shares: SplitShare[]): SplitExpense {
   return {
     id: row.id,
     groupId: row.groupId,
     payerUserId: row.payerUserId,
-    payerDisplayName: names.get(row.payerUserId) ?? row.payerUserId,
+    payerDisplayName,
     createdByUserId: row.createdByUserId,
     amount: row.amount,
     currency: row.currency,
@@ -59,9 +66,7 @@ function toExpense(
     day: row.day,
     splitMode: row.splitMode as SplitMode,
     categoryName: row.categoryName,
-    shares: shareRows.map((share) =>
-      toShare(share, names.get(share.userId) ?? share.userId, schedules.get(scheduleKey(share.expenseId, share.userId))),
-    ),
+    shares,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -154,6 +159,13 @@ function memberOfExpenseGroup(db: Db, userId: string) {
       .from(expenseGroupMember)
       .where(and(eq(expenseGroupMember.groupId, splitExpense.groupId), eq(expenseGroupMember.userId, userId))),
   );
+}
+
+export function visibleExpenses(db: Db, userId: string, groupId?: string) {
+  const member = memberOfExpenseGroup(db, userId);
+  return groupId === undefined
+    ? or(participatesIn(db, userId), member)
+    : and(eq(splitExpense.groupId, groupId), member);
 }
 
 /**
@@ -688,15 +700,7 @@ export class DrizzleSplitExpenseRepository implements SplitExpenseRepository, Sp
 
   async countVisibleExpenseEdits(userId: string, groupId?: string): Promise<number> {
     const db = this.getDb();
-    // Edits append an event in the write batch. Its changedFields is computed
-    // before that batch, so concurrent writes can move a day without naming it.
-    const [row] = await db.select({ edits: sql<number>`count(*)`.mapWith(Number) })
-      .from(splitActivity)
-      .where(and(
-        visibleTo(db, userId),
-        groupId === undefined ? undefined : eq(splitActivity.groupId, groupId),
-        eq(splitActivity.type, "expense_updated"),
-      ));
+    const [row] = await visibleExpenseEditsQuery(db, userId, groupId);
     return row.edits;
   }
 
@@ -708,7 +712,7 @@ export class DrizzleSplitExpenseRepository implements SplitExpenseRepository, Sp
         ? eq(splitExpense.groupId, filter.groupId)
         : filter.withUserId !== undefined
           ? and(isNull(splitExpense.groupId), participatesIn(db, userId), participatesIn(db, filter.withUserId))
-          : or(participatesIn(db, userId), memberOfExpenseGroup(db, userId));
+          : visibleExpenses(db, userId);
 
     const query = db.select().from(splitExpense);
     const window = historyWindow(splitExpense, "expense", filter.page?.before);
@@ -769,4 +773,16 @@ export class DrizzleSplitExpenseRepository implements SplitExpenseRepository, Sp
       .where(inArray(users.id, distinct));
     return new Map(rows.map((row) => [row.id, splitDisplayName(row.displayName, row.email)]));
   }
+}
+
+export function visibleExpenseEditsQuery(db: Db, userId: string, groupId?: string) {
+  // Edits append an event in the write batch. Its changedFields is computed
+  // before that batch, so concurrent writes can move a day without naming it.
+  return db.select({ edits: sql<number>`count(*)`.mapWith(Number) })
+    .from(splitActivity)
+    .where(and(
+      visibleTo(db, userId),
+      groupId === undefined ? undefined : eq(splitActivity.groupId, groupId),
+      eq(splitActivity.type, "expense_updated"),
+    ));
 }

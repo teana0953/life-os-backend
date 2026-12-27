@@ -1,3 +1,5 @@
+import { DrizzleSplitOverviewRepository } from "../../src/contexts/split/adapters/drizzle-split-overview-repository";
+import { DrizzleBalanceRepository } from "../../src/contexts/split/adapters/drizzle-balance-repository";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DrizzleExpenseGroupRepository } from "../../src/contexts/split/adapters/drizzle-expense-group-repository";
@@ -48,6 +50,26 @@ describe("split history", () => {
     await db.execute(sql`update split_expense set created_at = '2026-04-04 01:02:03.123900Z'`);
     await db.execute(sql`update split_expense set created_at = '2026-04-04 01:02:03.124Z' where id = ${a}`);
     await db.execute(sql`update split_settlement set created_at = '2026-04-04 01:02:03.123Z' where id = ${a}`);
+  });
+
+  const overview = new DrizzleSplitOverviewRepository(getDb);
+  const balances = new DrizzleBalanceRepository(getDb);
+
+  it.each([undefined, groupId])("reads balances, history and cursor in one repeatable snapshot (group %s)", async (groupId) => {
+    const expectedHistory = await listHistory(deps, a, { groupId });
+    const personal = await balances.balancesForUser(a, day);
+    const group = groupId ? await balances.balancesForGroup(groupId) : [];
+    statements.length = 0;
+    const result = await overview.getOverview(a, day, groupId);
+    expect(statements[0]).toBe("BEGIN");
+    expect(statements[1]).toMatch(/^SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY/i);
+    expect(statements.at(-1)).toBe("COMMIT");
+    expect(statements.filter(q => q === "BEGIN")).toHaveLength(1);
+    expect(result).toEqual({ balances: personal, groupBalances: group, history: expectedHistory });
+  });
+
+  it("rejects non-members even if they have personal balances", async () => {
+    await expect(overview.getOverview(c, day, groupId)).rejects.toThrow(GroupNotFound);
   });
 
   it("refills the first page when a concurrent edit removes the viewer before share enrichment", async () => {
@@ -137,7 +159,9 @@ describe("split history", () => {
     }
     await getDb().execute(sql`update split_settlement set created_at = '2026-04-06 08:00:00.001Z' where day = '2026-04-06'`);
     const first = await listHistory(deps, a, {});
-    const second = await listHistory(deps, a, { cursor: first.nextCursor! });
+    const snapshot = await overview.getOverview(a, day);
+    expect(snapshot.history).toEqual(first);
+    const second = await listHistory(deps, a, { cursor: snapshot.history.nextCursor! });
     const third = await listHistory(deps, a, { cursor: second.nextCursor! });
     expect([first, second, third].map(page => page.entries.length)).toEqual([20, 20, 1]);
     expect(third.nextCursor).toBeNull();

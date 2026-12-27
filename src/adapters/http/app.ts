@@ -30,6 +30,7 @@ import type { FriendChecker } from "../../contexts/split/domain/friend-checker";
 import type { SettlementRepository } from "../../contexts/split/domain/settlement-repository";
 import type { SplitActivityRepository } from "../../contexts/split/domain/split-activity-repository";
 import type { SplitExpenseRepository } from "../../contexts/split/domain/split-expense-repository";
+import type { SplitOverviewRepository } from "../../contexts/split/domain/split-overview";
 import type { SplitSpendingRepository } from "../../contexts/split/domain/split-spending-repository";
 import type { PushDeliveryRepository } from "../../contexts/notifications/domain/push-delivery";
 import type { PushSender } from "../../contexts/notifications/domain/push-sender";
@@ -161,6 +162,7 @@ import {
   createGetExpenseHandler,
   createGetGroupBalancesHandler,
   createGetGroupHandler,
+  createGetOverviewHandler,
   createListActivityHandler,
   createListHistoryHandler,
   createListExpensesHandler,
@@ -227,6 +229,7 @@ export interface CreateAppOptions {
   expenseGroupRepository: ExpenseGroupRepository;
   splitExpenseRepository: SplitExpenseRepository;
   splitBalanceRepository: BalanceRepository;
+  splitOverviewRepository: SplitOverviewRepository;
   splitFriendChecker: FriendChecker;
   splitSettlementRepository: SettlementRepository;
   splitActivityRepository: SplitActivityRepository;
@@ -629,6 +632,7 @@ export function createApp(options: CreateAppOptions) {
     sharesMirror,
     expenseGroupRepository: options.expenseGroupRepository,
     splitExpenseRepository: options.splitExpenseRepository,
+    overviewRepository: options.splitOverviewRepository,
     balanceRepository: options.splitBalanceRepository,
     friendChecker: options.splitFriendChecker,
     settlementRepository: options.splitSettlementRepository,
@@ -648,6 +652,7 @@ export function createApp(options: CreateAppOptions) {
   app.delete("/api/split/expenses/:id", authMiddleware, createDeleteExpenseHandler(splitOptions));
 
   app.get("/api/split/balances", authMiddleware, createGetBalancesHandler(splitOptions));
+  app.get("/api/split/overview", authMiddleware, createGetOverviewHandler(splitOptions));
   app.get("/api/split/history", authMiddleware, createListHistoryHandler(splitOptions));
   // "/api/split/activity" shares no parameterized prefix with the routes
   // above, so ordering does not matter here.

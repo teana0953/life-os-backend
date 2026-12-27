@@ -1,3 +1,4 @@
+import { DrizzleSplitOverviewRepository } from "../../../src/contexts/split/adapters/drizzle-split-overview-repository";
 import { neon, neonConfig } from "@neondatabase/serverless";
 import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/neon-http";
@@ -118,6 +119,24 @@ afterEach(() => {
 });
 
 describe("neon + drizzle through the retrying fetch", () => {
+  it("sends overview as one retryable snapshot batch and decodes named balance fields", async () => {
+    const h = harness();
+    const empty = { fields: [], rows: [] };
+    const net = {
+      fields: ["counterpart_id", "display_name", "email", "currency", "net"].map(name => ({ name, dataTypeID: 25 })),
+      rows: [["22222222-2222-2222-2222-222222222222", "Bob", "bob@example.org", "TWD", "50"]],
+    };
+    const revision = { fields: [{ name: "count", dataTypeID: 20 }], rows: [["1"]] };
+    h.setOutcomes([transient520(), new Response(JSON.stringify({ results: [empty, net, empty, revision, empty, empty] }))]);
+    const result = await new DrizzleSplitOverviewRepository(() => h.db).getOverview(USER_ROW[0], "2026-08-14");
+    expect(result.balances[0].balances).toEqual([{ currency: "TWD", amount: 50 }]);
+    expect(h.bodies).toHaveLength(2);
+    expect(h.bodies[1]).toEqual(h.bodies[0]);
+    const batch = JSON.parse(h.bodies[0]);
+    expect(batch.queries[0].query).toBe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+    expect(isRetryableReadOnlyBody(h.bodies[0])).toBe(true);
+  });
+
   it("a select survives one 520 and returns correctly typed rows", async () => {
     const h = harness();
     h.setOutcomes([transient520(), new Response(JSON.stringify(usersPayload([USER_ROW])), { status: 200 })]);

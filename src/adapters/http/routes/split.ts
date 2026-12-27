@@ -46,9 +46,10 @@ import type { SharesMirror } from "../../../contexts/split/domain/shares-mirror"
 import type { SplitExpense } from "../../../contexts/split/domain/split-expense";
 import type { SplitExpenseRepository } from "../../../contexts/split/domain/split-expense-repository";
 import type { SplitListFilter } from "../../../contexts/split/domain/split-history";
+import type { SplitOverview, SplitOverviewRepository } from "../../../contexts/split/domain/split-overview";
 import type { UserRepository } from "../../../contexts/user/domain/user-repository";
 import { localParts } from "../../../shared-kernel/reminder-clock";
-import { resolveUserId } from "../current-user";
+import { resolveUser, resolveUserId } from "../current-user";
 import type { AuthVariables } from "../middleware/auth";
 import { BadRequestError, requireDay, requireString } from "../validation";
 
@@ -57,6 +58,7 @@ export interface SplitHandlerOptions {
   expenseGroupRepository: ExpenseGroupRepository;
   splitExpenseRepository: SplitExpenseRepository;
   balanceRepository: BalanceRepository;
+  overviewRepository: SplitOverviewRepository;
   friendChecker: FriendChecker;
   settlementRepository: SettlementRepository;
   splitActivityRepository: SplitActivityRepository;
@@ -520,6 +522,33 @@ export function createDeleteExpenseHandler(options: SplitHandlerOptions) {
   };
 }
 
+function historyToJson(page: SplitOverview["history"]) {
+  const entries = page.entries.map(({ type, data }) => ({
+    type,
+    data: type === "expense" ? expenseToJson(data) : settlementToJson(data),
+  }));
+  return { entries, next_cursor: page.nextCursor };
+}
+
+export function createGetOverviewHandler(options: SplitHandlerOptions) {
+  return async (c: Context<{ Variables: AuthVariables }>) => {
+    const groupId = c.req.query("group_id");
+    if (groupId !== undefined && !UUID_RE.test(groupId)) return c.json({ error: "not_found" }, 404);
+    const user = await resolveUser(options.userRepository, c.get("firebaseClaims"));
+    const today = localParts(new Date(), user.timezone).date;
+    try {
+      const overview = await options.overviewRepository.getOverview(user.id, today, groupId);
+      return c.json({
+        balances: overview.balances.map(balanceToJson),
+        group_balances: overview.groupBalances.map(balanceToJson),
+        history: historyToJson(overview.history),
+      });
+    } catch (err) {
+      return mapSplitError(err, c);
+    }
+  };
+}
+
 export function createListHistoryHandler(options: SplitHandlerOptions) {
   return async (c: Context<{ Variables: AuthVariables }>) => {
     const userId = await resolveUserId(options.userRepository, c.get("firebaseClaims"));
@@ -532,11 +561,7 @@ export function createListHistoryHandler(options: SplitHandlerOptions) {
         userId,
         { groupId, limit: limit === undefined ? undefined : Number(limit), cursor: c.req.query("cursor") },
       );
-      const entries = page.entries.map(({ type, data }) => ({
-        type,
-        data: type === "expense" ? expenseToJson(data) : settlementToJson(data),
-      }));
-      return c.json({ entries, next_cursor: page.nextCursor });
+      return c.json(historyToJson(page));
     } catch (err) {
       return mapSplitError(err, c);
     }

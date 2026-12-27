@@ -4,6 +4,7 @@ import type { FriendChecker } from "../../../src/contexts/split/domain/friend-ch
 import type { SettlementRepository } from "../../../src/contexts/split/domain/settlement-repository";
 import type { SplitActivityRepository } from "../../../src/contexts/split/domain/split-activity-repository";
 import type { SplitExpenseRepository } from "../../../src/contexts/split/domain/split-expense-repository";
+import type { SplitOverviewRepository } from "../../../src/contexts/split/domain/split-overview";
 import type { SplitSpendingRepository } from "../../../src/contexts/split/domain/split-spending-repository";
 
 function notImplemented(): never {
@@ -36,6 +37,10 @@ export const stubSplitExpenseRepository: SplitExpenseRepository = {
 export const stubSplitBalanceRepository: BalanceRepository = {
   balancesForUser: notImplemented,
   balancesForGroup: notImplemented,
+};
+
+export const stubSplitOverviewRepository: SplitOverviewRepository = {
+  getOverview: notImplemented,
 };
 
 export const stubSplitFriendChecker: FriendChecker = {

@@ -31,7 +31,7 @@ type ProgressRow = {
 };
 
 /** Groups the SQL's already-netted, already-non-zero rows into the outward `Balance[]` shape, one entry per counterpart. */
-function rowsToBalances(rows: NetRow[]): Balance[] {
+export function rowsToBalances(rows: NetRow[], progress: ProgressRow[] = []): Balance[] {
   const byUser = new Map<string, { displayName: string; balances: CurrencyBalance[] }>();
   for (const row of rows) {
     let entry = byUser.get(row.counterpart_id);
@@ -41,7 +41,9 @@ function rowsToBalances(rows: NetRow[]): Balance[] {
     }
     entry.balances.push({ currency: row.currency, amount: Number(row.net) });
   }
-  return [...byUser.entries()].map(([userId, entry]) => ({ userId, displayName: entry.displayName, balances: entry.balances }));
+  const balances = [...byUser.entries()].map(([userId, entry]) => ({ userId, displayName: entry.displayName, balances: entry.balances }));
+  attachSchedules(balances, progress);
+  return balances;
 }
 
 /** `attachSchedule`'s lookup key — counterpart and currency, the same grain a `CurrencyBalance` entry is at. */
@@ -97,7 +99,13 @@ export class DrizzleBalanceRepository implements BalanceRepository {
    */
   async balancesForUser(userId: string, today: string): Promise<Balance[]> {
     const me = userId.toLowerCase();
-    const result = await this.getDb().execute<NetRow>(sql`
+    const net = await this.personalNetQuery(me);
+    const progress = await this.scheduleProgressQuery(me, today);
+    return rowsToBalances(net.rows, progress.rows);
+  }
+
+  personalNetQuery(me: string) {
+    return this.getDb().execute<NetRow>(sql`
       WITH net AS (
         SELECT ss.user_id AS counterpart_id, se.currency AS currency, ss.amount AS signed_amount
           FROM split_share ss
@@ -131,9 +139,6 @@ export class DrizzleBalanceRepository implements BalanceRepository {
        GROUP BY net.counterpart_id, u.display_name, u.email, net.currency
       HAVING SUM(net.signed_amount) != 0
     `);
-    const balances = rowsToBalances(result.rows);
-    attachSchedules(balances, await this.scheduleProgressForUser(me, today));
-    return balances;
   }
 
   /**
@@ -168,8 +173,8 @@ export class DrizzleBalanceRepository implements BalanceRepository {
    * today, not wait until UTC reaches that date (shared-kernel/reminder-clock.ts
    * precedent for timezone-aware date logic).
    */
-  private async scheduleProgressForUser(me: string, today: string): Promise<ProgressRow[]> {
-    const result = await this.getDb().execute<ProgressRow>(sql`
+  scheduleProgressQuery(me: string, today: string) {
+    return this.getDb().execute<ProgressRow>(sql`
       SELECT
         CASE WHEN se.payer_user_id = ${me}::uuid THEN ft.user_id ELSE se.payer_user_id END AS counterpart_id,
         ft.currency AS currency,
@@ -184,7 +189,6 @@ export class DrizzleBalanceRepository implements BalanceRepository {
            OR (ft.user_id = ${me}::uuid AND se.payer_user_id != ${me}::uuid))
        GROUP BY counterpart_id, ft.currency, ft.split_expense_id
     `);
-    return result.rows;
   }
 
   /**
@@ -194,7 +198,14 @@ export class DrizzleBalanceRepository implements BalanceRepository {
    * zero per currency, given a grouped expense's payer is always a member).
    */
   async balancesForGroup(groupId: string): Promise<Balance[]> {
-    const result = await this.getDb().execute<NetRow>(sql`
+    return rowsToBalances((await this.groupNetQuery(groupId)).rows);
+  }
+
+  groupNetQuery(groupId: string, caller?: string) {
+    const guard = caller === undefined ? sql`` : sql`WHERE EXISTS (
+      SELECT 1 FROM expense_group_member WHERE group_id = ${groupId}::uuid AND user_id = ${caller}::uuid
+    )`;
+    return this.getDb().execute<NetRow>(sql`
       WITH net AS (
         SELECT se.payer_user_id AS counterpart_id, se.currency AS currency, ss.amount AS signed_amount
           FROM split_share ss
@@ -223,9 +234,9 @@ export class DrizzleBalanceRepository implements BalanceRepository {
       SELECT net.counterpart_id AS counterpart_id, u.display_name AS display_name, u.email AS email, net.currency AS currency, SUM(net.signed_amount) AS net
         FROM net
         JOIN users u ON u.id = net.counterpart_id
+       ${guard}
        GROUP BY net.counterpart_id, u.display_name, u.email, net.currency
       HAVING SUM(net.signed_amount) != 0
     `);
-    return rowsToBalances(result.rows);
   }
 }

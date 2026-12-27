@@ -3,13 +3,17 @@ import type { User } from "../../contexts/user/domain/user";
 import type { UserRepository } from "../../contexts/user/domain/user-repository";
 import type { FirebaseClaims } from "../../shared/auth/firebase-verifier";
 
-/** Resolves the internal user id for a verified Firebase identity (get-or-create). */
-export async function resolveUserId(userRepository: UserRepository, claims: FirebaseClaims): Promise<string> {
-  const user = await getOrCreateUser(userRepository, {
+export function resolveUser(userRepository: UserRepository, claims: FirebaseClaims): Promise<User> {
+  return getOrCreateUser(userRepository, {
     firebaseUid: claims.uid,
     email: claims.email ?? "",
     displayName: claims.displayName,
   });
+}
+
+/** Resolves the internal user id for a verified Firebase identity (get-or-create). */
+export async function resolveUserId(userRepository: UserRepository, claims: FirebaseClaims): Promise<string> {
+  const user = await resolveUser(userRepository, claims);
   return user.id;
 }
 
@@ -21,10 +25,6 @@ export async function resolveUserId(userRepository: UserRepository, claims: Fire
  * `authMiddleware`, before this ever runs.
  */
 export async function resolveAdminUser(userRepository: UserRepository, claims: FirebaseClaims): Promise<User | null> {
-  const user = await getOrCreateUser(userRepository, {
-    firebaseUid: claims.uid,
-    email: claims.email ?? "",
-    displayName: claims.displayName,
-  });
+  const user = await resolveUser(userRepository, claims);
   return user.isAdmin ? user : null;
 }
