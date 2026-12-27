@@ -13,6 +13,7 @@ import { getGroup } from "../../../contexts/split/application/get-group";
 import { getGroupBalances } from "../../../contexts/split/application/get-group-balances";
 import { listActivity } from "../../../contexts/split/application/list-activity";
 import { listExpenses } from "../../../contexts/split/application/list-expenses";
+import { listHistory } from "../../../contexts/split/application/list-history";
 import { listMyGroups } from "../../../contexts/split/application/list-my-groups";
 import { listSettlements } from "../../../contexts/split/application/list-settlements";
 import { updateExpense } from "../../../contexts/split/application/update-expense";
@@ -25,6 +26,7 @@ import {
   ExpenseNotFound,
   GroupArchived,
   GroupNotFound,
+  SplitHistoryChanged,
   InvalidSplitInput,
   NotAGroupMember,
   NotAParticipant,
@@ -39,10 +41,11 @@ import type { FriendChecker } from "../../../contexts/split/domain/friend-checke
 import type { Settlement } from "../../../contexts/split/domain/settlement";
 import type { SplitActivity } from "../../../contexts/split/domain/split-activity";
 import type { SplitActivityRepository } from "../../../contexts/split/domain/split-activity-repository";
-import type { ListSettlementsFilter, SettlementRepository } from "../../../contexts/split/domain/settlement-repository";
+import type { SettlementRepository } from "../../../contexts/split/domain/settlement-repository";
 import type { SharesMirror } from "../../../contexts/split/domain/shares-mirror";
 import type { SplitExpense } from "../../../contexts/split/domain/split-expense";
-import type { ListExpensesFilter, SplitExpenseRepository } from "../../../contexts/split/domain/split-expense-repository";
+import type { SplitExpenseRepository } from "../../../contexts/split/domain/split-expense-repository";
+import type { SplitListFilter } from "../../../contexts/split/domain/split-history";
 import type { UserRepository } from "../../../contexts/user/domain/user-repository";
 import { localParts } from "../../../shared-kernel/reminder-clock";
 import { resolveUserId } from "../current-user";
@@ -81,6 +84,14 @@ function requireUuidParam(c: Context, name: string): string | null {
   return UUID_RE.test(value) ? value : null;
 }
 
+function parseListFilter(c: Context): SplitListFilter {
+  const groupId = c.req.query("group_id");
+  const withUserId = c.req.query("with");
+  if (groupId !== undefined && !UUID_RE.test(groupId)) throw new GroupNotFound();
+  if (withUserId !== undefined && !UUID_RE.test(withUserId)) throw new BadRequestError("with must be a uuid");
+  return { groupId, withUserId };
+}
+
 /**
  * Maps this context's typed errors to HTTP, modelled on `mapSocialError` in
  * `routes/friends.ts`. `app.ts`'s `onError` only recognises `BadRequestError`
@@ -90,6 +101,7 @@ function requireUuidParam(c: Context, name: string): string | null {
  * 404, never 403 (design.md: a 403 admits the id exists).
  */
 function mapSplitError(err: unknown, c: Context): Response {
+  if (err instanceof SplitHistoryChanged) return c.json({ error: "history_changed" }, 409);
   if (err instanceof GroupNotFound || err instanceof ExpenseNotFound) {
     return c.json({ error: "not_found" }, 404);
   }
@@ -458,16 +470,8 @@ export function createListExpensesHandler(options: SplitHandlerOptions) {
   return async (c: Context<{ Variables: AuthVariables }>) => {
     const userId = await resolveUserId(options.userRepository, c.get("firebaseClaims"));
 
-    const groupIdParam = c.req.query("group_id");
-    const withParam = c.req.query("with");
-    if (groupIdParam !== undefined && !UUID_RE.test(groupIdParam)) return c.json({ error: "not_found" }, 404);
-    if (withParam !== undefined && !UUID_RE.test(withParam)) throw new BadRequestError("with must be a uuid");
-
-    const filter: ListExpensesFilter = {};
-    if (groupIdParam !== undefined) filter.groupId = groupIdParam;
-    if (withParam !== undefined) filter.withUserId = withParam;
-
     try {
+      const filter = parseListFilter(c);
       const expenses = await listExpenses({ expenses: options.splitExpenseRepository, groups: options.expenseGroupRepository }, userId, filter);
       return c.json({ expenses: expenses.map(expenseToJson) });
     } catch (err) {
@@ -510,6 +514,29 @@ export function createDeleteExpenseHandler(options: SplitHandlerOptions) {
     try {
       await deleteExpense(options.splitExpenseRepository, userId, expenseId);
       return c.json({ deleted: true });
+    } catch (err) {
+      return mapSplitError(err, c);
+    }
+  };
+}
+
+export function createListHistoryHandler(options: SplitHandlerOptions) {
+  return async (c: Context<{ Variables: AuthVariables }>) => {
+    const userId = await resolveUserId(options.userRepository, c.get("firebaseClaims"));
+    const groupId = c.req.query("group_id");
+    if (groupId !== undefined && !UUID_RE.test(groupId)) return c.json({ error: "not_found" }, 404);
+    const limit = c.req.query("limit");
+    try {
+      const page = await listHistory(
+        { expenses: options.splitExpenseRepository, settlements: options.settlementRepository, groups: options.expenseGroupRepository },
+        userId,
+        { groupId, limit: limit === undefined ? undefined : Number(limit), cursor: c.req.query("cursor") },
+      );
+      const entries = page.entries.map(({ type, data }) => ({
+        type,
+        data: type === "expense" ? expenseToJson(data) : settlementToJson(data),
+      }));
+      return c.json({ entries, next_cursor: page.nextCursor });
     } catch (err) {
       return mapSplitError(err, c);
     }
@@ -613,16 +640,8 @@ export function createListSettlementsHandler(options: SplitHandlerOptions) {
   return async (c: Context<{ Variables: AuthVariables }>) => {
     const userId = await resolveUserId(options.userRepository, c.get("firebaseClaims"));
 
-    const groupIdParam = c.req.query("group_id");
-    const withParam = c.req.query("with");
-    if (groupIdParam !== undefined && !UUID_RE.test(groupIdParam)) return c.json({ error: "not_found" }, 404);
-    if (withParam !== undefined && !UUID_RE.test(withParam)) throw new BadRequestError("with must be a uuid");
-
-    const filter: ListSettlementsFilter = {};
-    if (groupIdParam !== undefined) filter.groupId = groupIdParam;
-    if (withParam !== undefined) filter.withUserId = withParam;
-
     try {
+      const filter = parseListFilter(c);
       const settlements = await listSettlements({ settlements: options.settlementRepository, groups: options.expenseGroupRepository }, userId, filter);
       return c.json({ settlements: settlements.map(settlementToJson) });
     } catch (err) {

@@ -1,10 +1,12 @@
+import { historyWindow } from "./history-window";
 import { and, eq, exists, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Db } from "../../../shared/db/client";
 import { expenseGroupMember, splitActivity, splitSettlement, users } from "../../../shared/db/schema";
 import { grouplessAudience } from "./split-activity-audience";
 import { splitDisplayName } from "../domain/display-name";
 import type { CreateSettlementInput, Settlement } from "../domain/settlement";
-import type { ListSettlementsFilter, SettlementRepository } from "../domain/settlement-repository";
+import type { SettlementRepository } from "../domain/settlement-repository";
+import type { SplitListFilter } from "../domain/split-history";
 
 type SettlementRow = typeof splitSettlement.$inferSelect;
 
@@ -179,7 +181,7 @@ export class DrizzleSettlementRepository implements SettlementRepository {
    * everything the caller is a party to, plus anything visible through group
    * membership alone.
    */
-  async listForUser(userId: string, filter: ListSettlementsFilter): Promise<Settlement[]> {
+  async listForUser(userId: string, filter: SplitListFilter): Promise<Settlement[]> {
     const db = this.getDb();
 
     const where =
@@ -189,7 +191,11 @@ export class DrizzleSettlementRepository implements SettlementRepository {
           ? and(isNull(splitSettlement.groupId), participatesIn(userId), participatesIn(filter.withUserId))
           : or(participatesIn(userId), memberOfSettlementGroup(db, userId));
 
-    const rows = await db.select().from(splitSettlement).where(where);
+    const query = db.select().from(splitSettlement);
+    const window = historyWindow(splitSettlement, "settlement", filter.page?.before);
+    const rows = filter.page
+      ? await query.where(and(where, window.condition)).orderBy(...window.order).limit(filter.page.limit)
+      : await query.where(where);
     if (rows.length === 0) return [];
 
     const names = await this.namesFor([...rows.map((row) => row.fromUserId), ...rows.map((row) => row.toUserId)]);

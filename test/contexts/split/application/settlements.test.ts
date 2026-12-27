@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { addGroupMember } from "../../../../src/contexts/split/application/add-group-member";
 import { archiveGroup } from "../../../../src/contexts/split/application/archive-group";
 import { createGroup } from "../../../../src/contexts/split/application/create-group";
@@ -8,7 +8,8 @@ import { getSplitSpending } from "../../../../src/contexts/split/application/get
 import { listSettlements } from "../../../../src/contexts/split/application/list-settlements";
 import type { CreateSettlementInput } from "../../../../src/contexts/split/application/settlement-input";
 import type { CreateSettlementInput as CreateSettlementRow, Settlement } from "../../../../src/contexts/split/domain/settlement";
-import type { ListSettlementsFilter, SettlementRepository } from "../../../../src/contexts/split/domain/settlement-repository";
+import type { SettlementRepository } from "../../../../src/contexts/split/domain/settlement-repository";
+import type { SplitListFilter } from "../../../../src/contexts/split/domain/split-history";
 import { CannotSettleWithSelf, GroupArchived, GroupNotFound, InvalidSplitInput, NotAGroupMember, NotAParticipant, NotFriends, SettlementNotFound } from "../../../../src/contexts/split/domain/errors";
 import { MAX_MINOR_UNITS } from "../../../../src/contexts/split/application/validate-expense-fields";
 import { InMemoryExpenseGroupRepository, InMemoryFriendChecker, InMemorySettlementRepository, InMemorySplitExpenseRepository } from "../fakes";
@@ -281,7 +282,7 @@ describe("listSettlements", () => {
       async delete() {
         return false;
       },
-      async listForUser(_userId: string, _filter: ListSettlementsFilter) {
+      async listForUser(_userId: string, _filter: SplitListFilter) {
         return [poisoned];
       },
     };
@@ -298,10 +299,12 @@ describe("listSettlements", () => {
     // C is a member but is neither party to this settlement.
     const grouped = await createSettlement(deps, groupless({ groupId: group.id, fromUserId: B, toUserId: A }));
 
+    const batch = vi.spyOn(groups, "memberGroupIdsAmong");
     const listed = await listSettlements({ settlements, groups }, C, {});
 
     expect(listed.map((s) => s.id)).toEqual([grouped.id]);
     expect((await listSettlements({ settlements, groups }, C, { groupId: group.id })).map((s) => s.id)).toEqual([grouped.id]);
+    expect(batch).toHaveBeenCalledExactlyOnceWith(C, [group.id]);
   });
 });
 

@@ -322,6 +322,7 @@ describe("split routes: authentication", () => {
       ["DELETE", `/api/split/groups/${zeroId}`],
       ["GET", `/api/split/groups/${zeroId}/balances`],
       ["GET", "/api/split/expenses"],
+      ["GET", "/api/split/history"],
       ["POST", "/api/split/expenses"],
       ["GET", `/api/split/expenses/${zeroId}`],
       ["PATCH", `/api/split/expenses/${zeroId}`],
@@ -870,20 +871,23 @@ describe("expenses: editing and deleting", () => {
   });
 });
 
-describe("GET /api/split/expenses filters", () => {
+describe.each(["expenses", "settlements"])("GET /api/split/%s filters", (resource) => {
   it("400s a malformed 'with' id and 404s a malformed group_id", async () => {
-    const badWith = await app.request("/api/split/expenses?with=not-a-uuid", { headers: await authHeader(ALICE) });
+    const badWith = await app.request(`/api/split/${resource}?with=not-a-uuid`, { headers: await authHeader(ALICE) });
     expect(badWith.status).toBe(400);
+    expect(await badWith.json()).toEqual({ error: "bad_request", message: "with must be a uuid" });
 
-    const badGroup = await app.request("/api/split/expenses?group_id=not-a-uuid", { headers: await authHeader(ALICE) });
+    const badGroup = await app.request(`/api/split/${resource}?group_id=not-a-uuid`, { headers: await authHeader(ALICE) });
     expect(badGroup.status).toBe(404);
+    expect(await badGroup.json()).toEqual({ error: "not_found" });
   });
 
   it("rejects group_id and with given together", async () => {
     const group = await createGroupAs(ALICE);
     const bobId = await idOf(BOB);
-    const res = await app.request(`/api/split/expenses?group_id=${group.id}&with=${bobId}`, { headers: await authHeader(ALICE) });
+    const res = await app.request(`/api/split/${resource}?group_id=${group.id}&with=${bobId}`, { headers: await authHeader(ALICE) });
     expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "invalid_split_input", message: "group_id and with cannot both be given" });
   });
 });
 
@@ -1046,6 +1050,63 @@ describe("settlements", () => {
     const groupBalances = await (await app.request(`/api/split/groups/${group.id}/balances`, { headers: await authHeader(ALICE) })).json<BalancesBody>();
     expect(groupBalances.balances.find((b) => b.user_id === aliceId)?.balances).toEqual([{ currency: "TWD", amount: 150 }]);
     expect(groupBalances.balances.find((b) => b.user_id === bobId)?.balances).toEqual([{ currency: "TWD", amount: -150 }]);
+  });
+});
+
+describe("GET /api/split/history", () => {
+  it("returns both existing wire formats and a cursor only when there are more entries", async () => {
+    await makeFriends(ALICE, BOB);
+    const aliceId = await idOf(ALICE);
+    const bobId = await idOf(BOB);
+    const expense = await createExpenseAs(ALICE, {
+      payerUserId: aliceId, amount: 100, split: { mode: "equal", participant_user_ids: [aliceId, bobId] },
+    });
+    expect(expense.status).toBe(201);
+    const settlement = await app.request("/api/split/settlements", {
+      method: "POST", headers: await authHeader(ALICE),
+      body: JSON.stringify({ from_user_id: bobId, to_user_id: aliceId, day: "2026-08-02", amount: 50, currency: "TWD" }),
+    });
+    expect(settlement.status).toBe(201);
+    const headers = await authHeader(ALICE);
+    const entries = [{ type: "settlement", data: await settlement.json() }, { type: "expense", data: await expense.json() }];
+    const full = await app.request("/api/split/history", { headers });
+    expect(await full.json()).toEqual({ entries, next_cursor: null });
+    const first = await app.request("/api/split/history?limit=1", { headers });
+    const page = await first.json<{ next_cursor: string }>();
+    expect(page).toEqual({ entries: entries.slice(0, 1), next_cursor: expect.any(String) });
+    const last = await app.request("/api/split/history?limit=1&cursor=" + encodeURIComponent(page.next_cursor), { headers });
+    expect(await last.json()).toEqual({ entries: entries.slice(1), next_cursor: null });
+  });
+
+  it("asks the client to restart if an unseen expense moved ahead of the cursor", async () => {
+    await makeFriends(ALICE, BOB);
+    const payerUserId = await idOf(ALICE);
+    const split = { mode: "equal" as const, participant_user_ids: [payerUserId, await idOf(BOB)] };
+    const older = await createExpenseAs(ALICE, { payerUserId, amount: 100, day: "2026-08-01", split });
+    const { id } = await older.json<{ id: string }>();
+    await createExpenseAs(ALICE, { payerUserId, amount: 100, day: "2026-08-02", split });
+    const headers = await authHeader(ALICE);
+    const first = await app.request("/api/split/history?limit=1", { headers });
+    const { next_cursor } = await first.json<{ next_cursor: string }>();
+    const edit = await app.request(`/api/split/expenses/${id}`, {
+      method: "PATCH", headers,
+      body: JSON.stringify({ payer_user_id: payerUserId, amount: 100, currency: "TWD", description: "dinner", day: "2026-08-03", split }),
+    });
+    expect(edit.status).toBe(200);
+    const result = await app.request("/api/split/history?cursor=" + encodeURIComponent(next_cursor), { headers });
+    expect(result.status).toBe(409);
+    expect(await result.json()).toEqual({ error: "history_changed" });
+  });
+
+  it("rejects malformed filters and hides other people's groups", async () => {
+    const headers = await authHeader(ALICE);
+    const group = await createGroupAs(BOB);
+    for (const query of ["limit=0", "limit=1.5", "cursor=", "cursor=garbage", "cursor=2026-02-30|2026-02-01T00:00:00.000Z|expense|" + group.id]) {
+      expect((await app.request("/api/split/history?" + query, { headers })).status).toBe(400);
+    }
+    for (const groupId of ["garbage", group.id]) {
+      expect((await app.request("/api/split/history?group_id=" + groupId, { headers })).status).toBe(404);
+    }
   });
 });
 

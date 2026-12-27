@@ -5,15 +5,26 @@ import type { ExpenseGroupRepository } from "../../../src/contexts/split/domain/
 import type { FriendChecker } from "../../../src/contexts/split/domain/friend-checker";
 import { groupSettlementDelta, personalSettlementDelta } from "../../../src/contexts/split/domain/settlement-balance";
 import type { CreateSettlementInput, Settlement } from "../../../src/contexts/split/domain/settlement";
-import type { ListSettlementsFilter, SettlementRepository } from "../../../src/contexts/split/domain/settlement-repository";
+import type { SettlementRepository } from "../../../src/contexts/split/domain/settlement-repository";
 import type { ShareMirrorRow, SharesMirror } from "../../../src/contexts/split/domain/shares-mirror";
 import type { CreateSplitExpenseInput, SplitExpense, SplitShare, SplitShareInput, UpdateSplitExpenseFields } from "../../../src/contexts/split/domain/split-expense";
 import type { InMemoryFinanceTransactionRepository } from "../finance/fakes";
-import type { ListExpensesFilter, SplitExpenseRepository, SplitExpenseWriteResult } from "../../../src/contexts/split/domain/split-expense-repository";
+import type { SplitExpenseRepository, SplitExpenseWriteResult } from "../../../src/contexts/split/domain/split-expense-repository";
 import type { SplitSpendingAmount } from "../../../src/contexts/split/domain/split-spending";
 import type { SplitSpendingRepository } from "../../../src/contexts/split/domain/split-spending-repository";
+import type { HistoryEntry, HistoryWindow, SplitListFilter } from "../../../src/contexts/split/domain/split-history";
 import type { SplitActivity } from "../../../src/contexts/split/domain/split-activity";
 import type { ListActivityOptions, SplitActivityRepository } from "../../../src/contexts/split/domain/split-activity-repository";
+
+function historyPage<T extends SplitExpense | Settlement>(rows: T[], type: HistoryEntry["type"], page?: HistoryWindow): T[] {
+  if (!page) return rows;
+  const key = (row: Pick<T, "day" | "createdAt" | "id">, kind = type) => [row.day, row.createdAt.toISOString(), kind, row.id].join("|");
+  const before = page.before && key(page.before, page.before.type);
+  return rows
+    .filter(row => !before || key(row) < before)
+    .sort((a, b) => key(a) < key(b) ? 1 : -1)
+    .slice(0, page.limit);
+}
 
 /** Test-only directory of display names, standing in for the `users` join a real adapter would do. */
 export class TestUserDirectory {
@@ -95,6 +106,11 @@ export class InMemoryExpenseGroupRepository implements ExpenseGroupRepository {
   async shareAnyGroup(userId: string, otherUserId: string): Promise<boolean> {
     const mine = new Set(this.members.filter((m) => m.userId === userId).map((m) => m.groupId));
     return this.members.some((m) => m.userId === otherUserId && mine.has(m.groupId));
+  }
+
+  async memberGroupIdsAmong(userId: string, groupIds: string[]): Promise<Set<string>> {
+    const wanted = new Set(groupIds);
+    return new Set(this.members.filter(m => m.userId === userId && wanted.has(m.groupId)).map(m => m.groupId));
   }
 
   async membersAmong(groupId: string, userIds: string[]): Promise<Set<string>> {
@@ -229,6 +245,11 @@ export class InMemorySplitExpenseRepository implements SplitExpenseRepository, S
     return this.rows.find((row) => row.id === id) ?? null;
   }
 
+  private expenseEdits = 0;
+  async countVisibleExpenseEdits(): Promise<number> {
+    return this.expenseEdits;
+  }
+
   async update(id: string, fields: UpdateSplitExpenseFields, mirrors: ShareMirrorRow[], now: Date, _actorUserId: string): Promise<SplitExpenseWriteResult | null> {
     const row = this.rows.find((r) => r.id === id);
     if (!row) return null;
@@ -237,6 +258,7 @@ export class InMemorySplitExpenseRepository implements SplitExpenseRepository, S
     row.amount = fields.amount;
     row.currency = fields.currency;
     row.description = fields.description;
+    this.expenseEdits++;
     row.day = fields.day;
     row.splitMode = fields.splitMode;
     row.categoryName = fields.categoryName;
@@ -265,9 +287,9 @@ export class InMemorySplitExpenseRepository implements SplitExpenseRepository, S
    * grouped expense the caller can see through membership alone belongs in
    * the unfiltered listing, exactly as it does under `group_id=`.
    */
-  async listForUser(userId: string, filter: ListExpensesFilter): Promise<SplitExpense[]> {
+  async listForUser(userId: string, filter: SplitListFilter): Promise<SplitExpense[]> {
     const memberGroupIds = new Set((await this.groups.listForUser(userId)).map((group) => group.id));
-    return this.rows.filter((row) => {
+    const rows = this.rows.filter((row) => {
       if (filter.groupId !== undefined) return row.groupId === filter.groupId;
       const participates = row.payerUserId === userId || row.shares.some((s) => s.userId === userId);
       if (filter.withUserId !== undefined) {
@@ -277,6 +299,7 @@ export class InMemorySplitExpenseRepository implements SplitExpenseRepository, S
       }
       return participates || (row.groupId !== null && memberGroupIds.has(row.groupId));
     });
+    return historyPage(rows, "expense", filter.page);
   }
 
   /**
@@ -345,9 +368,9 @@ export class InMemorySettlementRepository implements SettlementRepository {
    * Mirrors the real adapter's participation-scoped SQL WHERE, the same way
    * `InMemorySplitExpenseRepository.listForUser` does for expenses.
    */
-  async listForUser(userId: string, filter: ListSettlementsFilter): Promise<Settlement[]> {
+  async listForUser(userId: string, filter: SplitListFilter): Promise<Settlement[]> {
     const memberGroupIds = this.groups ? new Set((await this.groups.listForUser(userId)).map((group) => group.id)) : new Set<string>();
-    return this.rows.filter((row) => {
+    const rows = this.rows.filter((row) => {
       if (filter.groupId !== undefined) return row.groupId === filter.groupId;
       const participates = row.fromUserId === userId || row.toUserId === userId;
       if (filter.withUserId !== undefined) {
@@ -357,6 +380,7 @@ export class InMemorySettlementRepository implements SettlementRepository {
       }
       return participates || (row.groupId !== null && memberGroupIds.has(row.groupId));
     });
+    return historyPage(rows, "settlement", filter.page);
   }
 }
 
